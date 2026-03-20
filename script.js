@@ -9,7 +9,7 @@ const songs = [
 
 const playlistContainer = document.getElementById('playlist');
 const audioPlayer = new Audio(); 
-let lastActiveIndex = -1; // VARIABEL PENTING: Mencegah lirik patah-patah karena render berulang
+let lastActiveIndex = -1; 
 
 function formatTime(seconds) {
     if (isNaN(seconds) || seconds === Infinity) return "0:00";
@@ -35,24 +35,39 @@ function displaySongs() {
         const targetVideo = document.getElementById(song.vidId);
         let startTime = 0;
         let isPressed = false; 
+        let pressTimer = null; // Timer untuk deteksi hold
 
         card.addEventListener('pointerdown', (e) => {
             isPressed = true; 
             startTime = Date.now(); 
-            if (targetVideo) {
-                targetVideo.classList.add('show-video');
-                targetVideo.play().catch(() => {});
-            }
+
+            // Jangan langsung play. Tunggu 150ms untuk memastikan ini "Hold", bukan "Tap"
+            pressTimer = setTimeout(() => {
+                if (isPressed && targetVideo) {
+                    if (!targetVideo.src || targetVideo.src === "") {
+                        const videoSrc = targetVideo.getAttribute('data-src');
+                        targetVideo.src = videoSrc;
+                        targetVideo.load();
+                    }
+                    targetVideo.classList.add('show-video');
+                    targetVideo.play().catch(() => {});
+                }
+            }, 150); 
         });
 
         card.addEventListener('pointerup', (e) => {
+            clearTimeout(pressTimer); // Batalkan play video jika jari sudah lepas
+            
             if (!isPressed) return;
+
             if (targetVideo) {
                 targetVideo.classList.remove('show-video');
                 targetVideo.pause();
                 targetVideo.currentTime = 0;
             }
+
             const duration = Date.now() - startTime;
+            // Jika durasi tekan singkat (di bawah 250ms), masuk ke detail
             if (duration < 250 && startTime !== 0) {
                 showDetail(song);
             }
@@ -61,6 +76,7 @@ function displaySongs() {
         });
 
         card.addEventListener('pointerleave', () => {
+            clearTimeout(pressTimer); // Batalkan jika jari geser keluar kartu
             if (isPressed) {
                 if (targetVideo) {
                     targetVideo.classList.remove('show-video');
@@ -89,12 +105,10 @@ audioPlayer.addEventListener('timeupdate', () => {
         const progressPercent = (audioPlayer.currentTime / audioPlayer.duration) * 100;
         if (barFill) barFill.style.width = `${progressPercent}%`;
 
-        // Logika Sinkronisasi Lirik
         const currentSong = songs.find(s => audioPlayer.src.includes(s.audio));
         if (currentSong && typeof songLyrics !== 'undefined' && songLyrics[currentSong.id]) {
             const lyricsData = songLyrics[currentSong.id];
             
-            // Cari lirik mana yang harus aktif berdasarkan waktu
             let activeIndex = -1;
             for (let i = 0; i < lyricsData.length; i++) {
                 if (audioPlayer.currentTime >= lyricsData[i].time) {
@@ -104,18 +118,15 @@ audioPlayer.addEventListener('timeupdate', () => {
                 }
             }
 
-            // HANYA UPDATE JIKA LIRIKNYA BERUBAH (Ini yang bikin lancar)
             if (activeIndex !== -1 && activeIndex !== lastActiveIndex) {
                 lastActiveIndex = activeIndex;
 
-                // Bersihkan class lama
                 document.querySelectorAll('.lyric-line').forEach(el => el.classList.remove('active-lyric'));
                 
                 const lineEl = document.getElementById(`line-${activeIndex}`);
                 if (lineEl) {
                     lineEl.classList.add('active-lyric');
                     
-                    // Scroll manual ke tengah container (Lebih smooth & stabil)
                     if (lyricsContainer) {
                         const containerHeight = lyricsContainer.offsetHeight;
                         const lineOffset = lineEl.offsetTop;
@@ -138,7 +149,7 @@ audioPlayer.addEventListener('loadedmetadata', () => {
     if (durationEl) durationEl.innerText = formatTime(audioPlayer.duration);
 });
 
-// --- SHOWDETAIL (MENGAMBIL DATA DARI LYRICS.JS) ---
+// --- SHOWDETAIL (LAZY LOAD FULL VIDEO) ---
 function showDetail(song) {
     const p1 = document.getElementById('page-1');
     const p2 = document.getElementById('page-2');
@@ -146,12 +157,11 @@ function showDetail(song) {
     const detailVideoBg = document.getElementById('detail-video-bg');
     const lyricsContainer = document.getElementById('detail-lyrics');
 
-    // Reset index lirik setiap ganti lagu
     lastActiveIndex = -1;
 
-    const sourceVideoDetail = document.getElementById('bg-detail-' + song.id);
-    if (detailVideoBg && sourceVideoDetail) {
-        const videoFile = sourceVideoDetail.querySelector('source').src;
+    const sourceData = document.getElementById('bg-detail-' + song.id);
+    if (detailVideoBg && sourceData) {
+        const videoFile = sourceData.getAttribute('data-src');
         detailVideoBg.src = videoFile;
         detailVideoBg.load();
         detailVideoBg.play().catch(() => {});
@@ -212,7 +222,12 @@ document.addEventListener('click', (e) => {
 
         if (p2) p2.classList.remove('active');
         audioPlayer.pause();
-        if (detailVideoBg) detailVideoBg.pause();
+        
+        if (detailVideoBg) {
+            detailVideoBg.pause();
+            detailVideoBg.src = ""; 
+            detailVideoBg.load();
+        }
 
         setTimeout(() => {
             if (p2) p2.classList.add('hidden');
